@@ -80,7 +80,7 @@ function homeCard(h) {
     : esc(Array.from(h.title.trim())[0]?.toUpperCase()||'首');
   const actions=[
     ['home-share',h.share?'复制分享链接':'开启分享'],
-    ['home-replace','替换文件'],['home-edit','重命名'],
+    ['home-code','关联 Rex 分享口令'],['home-replace','替换文件'],['home-edit','重命名'],
     ['home-check','检查首页'],['home-references','查看模块引用'],
     ['home-relink','换成 Hub 模块链接'],['home-html','装上／移除 HTML 卡片'],
     ...(h.share?[['home-rotate','换新分享链接'],['home-private','关闭分享']]:[]),
@@ -94,7 +94,10 @@ function homeCard(h) {
       ${cardTools('',actions)}
     </div>
     <div class="home-card-footer"><small>${sizes(h.size)} · ${h.share?'已分享':'未分享'}</small>
-      <a class="secondary home-export" href="/api/homes/${h.id}/file" download>导出 .rex</a>
+      <div class="home-file-actions">${h.rex_code
+        ? `<a class="primary" href="${esc(rexEntryUrl('home',{code:h.rex_code}))}">导入 Rex</a>`
+        : actionButton('home-import',h.id,'导入 Rex','primary')}
+      <a class="secondary home-export" href="/api/homes/${h.id}/file" download>导出 .rex</a></div>
     </div>
   </article>`;
 }
@@ -110,7 +113,7 @@ function showHomeCheck(title, report) {
   const lines = [`${title} · Rex 首页包 v${report.version}`];
   if(report.warnings.length)lines.push('', '检查提示', ...report.warnings);
   if(report.cards.length)lines.push('', 'HTML 卡片', ...report.cards.map(c=>
-    `${c.position} · ${c.source}${c.filename?' · '+c.filename:''} · ${sizes(c.size)}`));
+    `${c.position} · ${c.source}${c.filename?' · '+c.filename:''} · ${sizes(c.size)}${c.template_id?' · 模板 '+c.template_id:''}${c.template_version?' · 版本 '+c.template_version:''}${c.uses>1?' · 共 '+c.uses+' 处使用':''}`));
   if(report.scripts.length)lines.push('', '内置脚本', ...report.scripts.map(s=>
     `${s.name} · ${sizes(s.size)}${s.encrypted?' · 加密':''}`));
   if(report.references.length)lines.push('', '模块对照', ...report.references.map(r=>{
@@ -182,6 +185,44 @@ async function editHomePackage(h, url, action) {
   }
 }
 
+function homeImportFallback(h) {
+  modal('导入 Rex',`<div class="home-import-options"><p>下载「${esc(h.title)}」后，在 Rex 的首页导入界面选择这个 .rex 文件。</p>
+    <a class="secondary" href="/api/homes/${h.id}/file" download>下载首页文件</a>
+    <p>已有 Rex 首页分享口令？关联后可在卡片上一键打开。</p>
+    ${actionButton('home-code',h.id,'关联 Rex 分享口令','secondary')}</div>`,async()=>{},'完成');
+}
+
+async function importHomeFile(h) {
+  if(!navigator.canShare||!navigator.share){homeImportFallback(h);return;}
+  const response=await fetch('/api/homes/'+h.id+'/file');
+  if(!response.ok)throw new Error('读取首页文件失败，请刷新后重试');
+  const name=h.title.replace(/[/\\]/g,'-').replace(/\.rex$/i,'')+'.rex';
+  const file=new File([await response.blob()],name,{type:'application/octet-stream'});
+  const payload={files:[file]};
+  if(!navigator.canShare(payload)){homeImportFallback(h);return;}
+  try{await navigator.share(payload);}
+    catch(err){
+      if(err.name==='AbortError')return;
+      if(err.name==='NotAllowedError' && !navigator.userActivation?.isActive){
+        modal('发送首页文件',`<p>已准备好「${esc(name)}」。打开系统分享菜单后选择 Rex。</p>`,async()=>{
+          await navigator.share(payload).catch(e=>{if(e.name!=='AbortError')throw e;});
+        },'打开分享菜单');
+      }else homeImportFallback(h);
+    }
+}
+
+function parseHomeCode(input) {
+  const value=input.trim();
+  if(!value.includes('://'))return value;
+  const url=new URL(value);
+  if(url.origin==='https://rexnow.tv'){
+    if(url.pathname==='/home' && url.searchParams.get('code'))return url.searchParams.get('code');
+    const share=url.pathname.match(/^\/(?:s|share)\/([^/]+)\/?$/);
+    if(share)return decodeURIComponent(share[1]);
+  }
+  throw new Error('请填写 Rex 官方首页分享链接或口令');
+}
+
 async function homeAction(action,id) {
   const h=state.homes.find(row=>row.id===id);
   const url='/api/homes'+(h?'/'+h.id:'');
@@ -201,6 +242,15 @@ async function homeAction(action,id) {
       const result=h?'首页文件已替换':'首页配置已保存';
       toast(summary?.warnings?`${result}，有 ${summary.warnings} 条提示可在「检查首页」查看`:result);
     },h?'确认替换':'上传保存');
+  }else if(action==='home-import'){
+    await importHomeFile(h);
+  }else if(action==='home-code'){
+    modal('关联 Rex 分享口令',`<label>Rex 官方分享链接或口令<input name="code" value="${esc(h.rex_code||'')}" autocomplete="off"></label>
+      <p>请使用这个首页在 Rex 中生成的分享口令。清空即可解除关联。</p>`,async form=>{
+      const code=parseHomeCode(form.elements.code.value);
+      await api(url,'PATCH',{expected:h.sha,rex_code:code});
+      await reload();
+    });
   }else if(action==='home-edit'){
     modal('重命名首页',`<label>显示名称<input name="title" required maxlength="200" value="${esc(h.title)}"></label>`,async form=>{
       await api(url,'PATCH',{title:form.elements.title.value,expected:h.sha});await reload();
@@ -251,4 +301,50 @@ function folderRules() {
     if(!yes)throw new Error('已取消归类');
     await api('/api/folder-rules/apply','POST',{...obj,token:p.token});await reload();
   },'预览');
+}
+
+function rexEntryUrl(route, fields) {
+  const query=new URLSearchParams();
+  for(const [name,value] of Object.entries(fields)){
+    if(value!=='')query.set(name,value);
+  }
+  // Hand credentials directly to the installed player on this device.
+  const base=route==='import'||fields.accessPassword?'rex://':'https://rexnow.tv/';
+  return base+route+'?'+query.toString();
+}
+
+function rexLaunchDialog(initialRoute='play') {
+  const names={play:'播放视频直链',search:'全局搜索',tmdb:'打开 TMDB 条目',imdb:'打开 IMDb 条目',import:'导入 Emby 服务器',home:'用口令打开 Rex 首页'};
+  const httpInput=(name,label,required=true)=>
+    `<label>${label}<input type="url" name="${name}" placeholder="https://…" pattern="https?://.+" ${required?'required':''}></label>`;
+  const fields={
+    home:'<label>Rex 首页分享口令<input name="code" autocomplete="off" required></label><label>访问密码（可选）<input name="accessPassword" type="password" autocomplete="off"></label>',
+    play:httpInput('url','视频地址'),
+    search:'<label>搜索关键词<input name="q" required></label>',
+    tmdb:'<label>影片 ID<input name="id" inputmode="numeric" pattern="[0-9]+" required></label><label>类型<select name="type"><option value="movie">电影</option><option value="tv">剧集</option></select></label>',
+    imdb:'<label>IMDb ID<input name="id" placeholder="tt0133093" pattern="tt[0-9]+" required></label>',
+    import:httpInput('server','服务器地址（含端口）')+
+      '<label>用户名<input name="username" autocomplete="off"></label><label>密码<input name="password" type="password" autocomplete="off"></label><details><summary>服务器名称与备用线路</summary><label>服务器名称<input name="title"></label>'+
+      [1,2].map(i=>httpInput('line'+i,'线路 '+i,false)+`<label>线路 ${i} 名称<input name="line${i}title"></label>`).join('')+'</details>'
+  };
+  const chooser=initialRoute==='home'?'':`<label>操作<select id="rex-route">${Object.entries(names).map(([id,label])=>`<option value="${id}" ${id===initialRoute?'selected':''}>${label}</option>`).join('')}</select></label>`;
+  modal(initialRoute==='home'?names.home:'Rex 快捷入口',chooser+`<div id="rex-fields">${fields[initialRoute]}</div>`,async form=>{
+    const route=form.querySelector('#rex-route')?.value||initialRoute;
+    const values=Object.fromEntries(new FormData(form));
+    if(route==='import'){
+      const origin=new URL(values.server);
+      if(!['https:','http:'].includes(origin.protocol)||origin.pathname!=='/'||origin.search||origin.hash||origin.username||origin.password)
+        throw new Error('请输入服务器根地址，用户名和密码请分别填写。');
+      delete values.server;
+      Object.assign(values,{type:'emby',scheme:origin.protocol.slice(0,-1),host:origin.hostname,port:origin.port||(origin.protocol==='https:'?'443':'80')});
+      for(const i of [1,2])if(!values['line'+i])delete values['line'+i+'title'];
+    }
+    if(route==='home'){
+      values.code=values.code.trim();
+      if(!values.code||/^(https?:\/\/|rex:\/\/)/i.test(values.code))throw new Error('请填写 Rex 生成的首页口令。');
+    }
+    location.assign(rexEntryUrl(route,values));
+  },'打开 Rex');
+  const routes=$('#rex-route');
+  if(routes)routes.onchange=()=>{ $('#rex-fields').innerHTML=fields[routes.value]; $('#dialog-error').textContent=''; };
 }

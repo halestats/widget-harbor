@@ -6,7 +6,7 @@ import secrets
 import threading
 import time
 from urllib.parse import urljoin, urlsplit
-from .core import Problem, prepare_module
+from .core import Problem, prepare_module, refresh_hours
 from .network import Download, fetch
 
 
@@ -57,25 +57,37 @@ class Scheduler(threading.Thread):
         super().__init__(daemon=True)
         self.server = server
         self.stop = threading.Event()
+        self.next_maintenance = 0.0
 
     def run(self):
         import logging
         while not self.stop.wait(60):
             try:
-                with self.server.store.connect() as db:
-                    db.execute("DELETE FROM module_previous WHERE expires<=?",(int(time.time()),))
-                    db.execute('DELETE FROM collection_retries WHERE saved_at<?', (int(time.time())-RETRY_LIFETIME,))
                 self.tick()
             except Exception:logging.getLogger('widget-harbor').exception('Scheduled refresh failed')
 
+    def maintain(self):
+        now = int(time.time())
+        with self.server.store.connect() as db:
+            db.execute('DELETE FROM module_previous WHERE expires<=?', (now,))
+            db.execute('DELETE FROM collection_retries WHERE saved_at<?', (now - RETRY_LIFETIME,))
+            icons = db.execute("""SELECT icon FROM
+                (SELECT icon FROM collections UNION SELECT icon FROM asset_folders) AS refs
+                LEFT JOIN image_sources ON source=icon
+                WHERE icon!='' AND icon NOT LIKE '/images/%' AND (checked IS NULL OR checked<=?)""",
+                (now - 86400,)).fetchall()
+        for row in icons:
+            if self.stop.is_set():
+                return
+            self.server.store.catalog.cache(row[0])
+
     def tick(self):
+        if time.monotonic() >= self.next_maintenance:
+            self.maintain()
+            self.next_maintenance = time.monotonic() + 3600
         with self.server.store.connect() as db:
-            rows = db.execute('SELECT slug FROM collection_sync WHERE auto_refresh=1 AND last_attempt < ?', (int(time.time())-86400,)).fetchall()
-        with self.server.store.connect() as db:
-            icons=[r[0] for r in db.execute("SELECT icon FROM collections UNION SELECT icon FROM asset_folders")]
-        for icon in icons:
-            if self.stop.is_set():return
-            self.server.store.catalog.cache(icon)
+            cutoff = int(time.time()) - refresh_hours(db) * 3600
+            rows = db.execute('SELECT slug FROM collection_sync WHERE auto_refresh=1 AND last_attempt<=?', (cutoff,)).fetchall()
         for row in rows:
             if self.stop.is_set():return
             if not self.server.import_lock.acquire(blocking=False):break
@@ -83,7 +95,7 @@ class Scheduler(threading.Thread):
             self.run_job(row['slug'], conditional=True)
 
         with self.server.store.connect() as db:
-            ids=[r[0] for r in db.execute("SELECT module_id FROM file_sync JOIN modules ON id=module_id WHERE auto_refresh=1 AND source_url!='' AND last_attempt<? LIMIT 500",(int(time.time())-86400,))]
+            ids=[r[0] for r in db.execute("SELECT module_id FROM file_sync JOIN modules ON id=module_id WHERE auto_refresh=1 AND source_url!='' AND last_attempt<=? ORDER BY last_attempt LIMIT 500",(cutoff,))]
         if ids and not self.stop.is_set() and self.server.import_lock.acquire(blocking=False):
             self.server.cancel_import.clear()
             self.run_files(ids, conditional=True)

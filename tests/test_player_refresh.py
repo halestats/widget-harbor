@@ -84,3 +84,34 @@ class PlayerApiTests(unittest.TestCase):
             self.assertEqual(refresh.call_count, 2)
             self.assertEqual(self.request('/api/collections/player.rex', 'HEAD')[0], 200)
             self.assertEqual(refresh.call_count, 2)
+
+    def test_cache_reused_until_commit_including_player_refresh(self):
+        self.login()
+        ident = self.upload()
+        self.request('/api/collections', 'POST', {'slug':'cached','title':'Old','module_ids':[ident]})
+        url = '/api/collections/cached.rex'
+        cache = self.server.subscriptions
+        with patch.object(cache, 'render', wraps=cache.render) as render:
+            self.assertEqual(json.loads(self.request(url)[2])['title'], 'Old')
+            self.assertEqual(self.request(url, 'HEAD')[0], 200)
+            self.assertEqual(render.call_count, 1)
+            self.request('/api/collections/cached.fwd')
+            self.assertEqual(render.call_count, 2)
+            def update(slug):
+                with self.server.store.connect() as db:
+                    db.execute('UPDATE modules SET version=? WHERE id=?', ('9.7', ident))
+            with patch.object(self.server.scheduler, 'refresh_for_player', side_effect=update):
+                self.assertEqual(json.loads(self.request(url)[2])['widgets'][0]['version'], '9.7')
+            self.assertEqual(render.call_count, 3)
+            self.request('/api/collections/cached','DELETE')
+            self.assertEqual(self.request(url)[0], 404)
+
+    def test_interval_api(self):
+        url = '/api/settings/refresh'
+        self.assertEqual(self.request(url, 'PUT', {'hours': 6}, auth=False)[0], 401)
+        self.login()
+        for hours in [6, 12, 18, 24]:
+            self.assertEqual(self.request(url, 'PUT', {'hours': hours})[0], 200)
+            self.assertEqual(json.loads(self.request('/api/state')[2])['refresh_hours'], hours)
+        for value in [True, 6.0, 48, '12']:
+            self.assertEqual(self.request(url, 'PUT', {'hours': value})[0], 400)

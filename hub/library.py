@@ -1,4 +1,5 @@
 """Library maintenance features. Package inspection never extracts or executes scripts."""
+from collections import Counter
 import base64
 import fnmatch
 import hashlib
@@ -17,7 +18,7 @@ WEEK = 7 * 86400
 HOME_LIMIT = 25 * 1024 * 1024
 HOME_AVATAR_LIMIT = 5 * 1024 * 1024
 HOME_METADATA_LIMIT = 8 * 1024 * 1024  # The Base64 avatar may use up to 6.67 MiB.
-HOME_CHECK_REVISION = 1
+HOME_CHECK_REVISION = 2
 META_KEYS = ('title', 'version', 'description', 'author', 'requiredVersion', 'icon',
              'site', 'filename', 'widget_id')
 SCHEMA = """
@@ -27,6 +28,8 @@ CREATE TABLE IF NOT EXISTS module_previous (
 CREATE TABLE IF NOT EXISTS homes (
  id TEXT PRIMARY KEY, title TEXT NOT NULL, summary TEXT NOT NULL,
  content BLOB NOT NULL, share TEXT UNIQUE, sha TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS home_rex_codes (
+ home_id TEXT PRIMARY KEY REFERENCES homes(id) ON DELETE CASCADE, code TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS home_checks (
  home_id TEXT PRIMARY KEY REFERENCES homes(id) ON DELETE CASCADE,
  sha TEXT NOT NULL, revision INTEGER NOT NULL, stats TEXT NOT NULL, report TEXT NOT NULL);
@@ -107,6 +110,7 @@ def inspect_home_parts(data, *, report):
             refs = set()
             report_refs = set()
             templates, cards, warnings = {}, [], []
+            template_uses = Counter()
             referenced_scripts = set()
             card_count = local_count = warning_count = 0
             count = 0
@@ -126,8 +130,10 @@ def inspect_home_parts(data, *, report):
                     card, issues, local, script = check_item(archive, names, item, position, templates, url)
                     if card:
                         card_count += 1
-                        if report and len(cards) < DETAIL_LIMIT:
-                            cards.append(card)
+                        if report:
+                            template_uses[card['reuse_key']] += 1
+                            if len(cards) < DETAIL_LIMIT:
+                                cards.append(card)
                     local_count += local
                     if script:
                         referenced_scripts.add(script)
@@ -154,6 +160,8 @@ def inspect_home_parts(data, *, report):
                            sections=len(layout), items=count, refs=[dict(id=i, url=u) for i,u in sorted(refs)], **stats)
             if not report:
                 return summary, None
+            for card in cards:
+                card['uses'] = template_uses[card.pop('reuse_key')]
             script_details = []
             for name in scripts[:DETAIL_LIMIT]:
                 with archive.open(name) as stream:
@@ -214,11 +222,23 @@ def save_home_data(db, data, title=None, ident=None, share=None, inspected=None)
     title = text(title or summary['title'], 200)
     if ident is None:
         ident = secrets.token_hex(16)
+    db.execute('DELETE FROM home_rex_codes WHERE home_id=? AND EXISTS (SELECT 1 FROM homes WHERE id=? AND sha!=?)',
+               (ident, ident, digest))
     db.execute('''INSERT INTO homes VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
         title=excluded.title,summary=excluded.summary,content=excluded.content,sha=excluded.sha''',
                (ident, title, json.dumps(summary), data, share, digest))
     cache_home_check(db, ident, digest, report)
     return ident
+
+
+def set_home_code(db, ident, value):
+    code = text(value, 200).strip()
+    if code and not re.fullmatch(r'[\w.-]+', code):
+        raise Problem('请输入 Rex 首页口令，仅可包含文字、数字、点、下划线或短横线')
+    if code:
+        db.execute('INSERT OR REPLACE INTO home_rex_codes VALUES (?,?)', (ident, code))
+    else:
+        db.execute('DELETE FROM home_rex_codes WHERE home_id=?', (ident,))
 
 
 def cache_home_check(db, ident, digest, report):
@@ -263,8 +283,8 @@ def classify_new(db, m):
 
 def export(db):
     from . import organizer
-    return dict(organizer=organizer.state(db),homes=[dict(id=r['id'],title=r['title'],share=r['share'],
-                            data=base64.b64encode(r['content']).decode()) for r in db.execute('SELECT * FROM homes')],
+    return dict(organizer=organizer.state(db),homes=[dict(id=r['id'],title=r['title'],share=r['share'],rex_code=r['code'],
+                            data=base64.b64encode(r['content']).decode()) for r in db.execute('SELECT h.*, c.code FROM homes h LEFT JOIN home_rex_codes c ON c.home_id=h.id')],
                 rules=[dict(r) for r in db.execute('SELECT pattern,folder FROM folder_rules ORDER BY position')],
                 previous=[dict(id=r['module_id'],expires=r['expires'],info=json.loads(r['info']),
                                data=base64.b64encode(r['content']).decode()) for r in db.execute(
@@ -283,6 +303,8 @@ def restore(store, db, obj):
         if db.execute('SELECT 1 FROM homes WHERE id=? OR share=?',(row['id'],row.get('share'))).fetchone():
             raise Problem('首页备份标识重复')
         save_home(db,row,row['id'],row.get('share'))
+        if row.get('rex_code'):
+            set_home_code(db, row['id'], row['rex_code'])
     for n,row in enumerate(obj.get('rules', [])):
         pattern=text(row['pattern'],180)
         if not pattern or not db.execute('SELECT 1 FROM asset_folders WHERE id=?',(row['folder'],)).fetchone():

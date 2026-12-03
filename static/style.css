@@ -64,9 +64,8 @@ footer{flex-wrap:wrap}.github-link{flex-shrink:0}
   .section-switch button { flex:1; padding-inline:5px; }
 }
 
-.marquee-hint { display:none; }
-@media (min-width:761px) and (pointer:fine) {
-  .marquee-hint { display:block; flex-basis:100%; text-align:right; font-size:11px; color:var(--muted); }
+@media (min-width:761px) {
+  .section-title > #list-controls { justify-content:flex-end; }
 }
 
 #module-group-bar, .group-tabs, .group-tools, .row-tags, .row-tools {
@@ -332,6 +331,12 @@ footer{flex-wrap:wrap}.github-link{flex-shrink:0}
   display:flex; justify-content:space-between; align-items:center; gap:10px;
   border-top:1px solid var(--border); margin-top:12px; padding-top:10px;
 }
+.home-card-footer { flex-wrap:wrap; }
+.home-import-options { display:grid; justify-items:start; gap:10px; overflow-wrap:anywhere; }
+.home-import-options > p { margin:0; }
+.home-import-options > .secondary + p { margin-top:8px; }
+.home-file-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.home-file-actions .primary { padding:8px 12px; font-size:12px; }
 .home-export.secondary { padding:8px 12px; color:var(--green); font-size:12px; font-weight:650; }
 .home-export:hover { background:var(--green-light); }
 .home-reference-list { list-style:none; padding:0; margin:0; }

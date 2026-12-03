@@ -1,3 +1,4 @@
+import time
 import unittest
 from unittest.mock import patch
 import test_sync
@@ -40,6 +41,29 @@ class FileRefreshTests(unittest.TestCase):
             self.assertEqual(download.call_count,1)
         backup=self.store.backup();self.store.restore(backup)
         self.assertEqual(self.store.backup(),backup)
+
+    def test_changed_interval_changes_due_time_and_roundtrips_backup(self):
+        from hub.core import refresh_hours, set_refresh_hours
+        module = self.module('https://example.com/asset.txt', kind='asset', content=b'old')
+        with self.store.connect() as db:
+            self.assertEqual(refresh_hours(db), 24)
+            db.execute('INSERT INTO file_sync(module_id,auto_refresh,last_attempt) VALUES (?,1,?)',
+                       (module['id'], int(time.time()) - 7 * 3600))
+        with patch('hub.sync.fetch', return_value=(b'new', module['source_url'])) as fetch:
+            self.server.scheduler.tick()
+            fetch.assert_not_called()
+            with self.store.connect() as db:
+                set_refresh_hours(db, 6)
+            self.server.scheduler.tick()
+            self.server.scheduler.tick()
+            self.assertEqual(fetch.call_count, 1)
+        backup = self.store.backup()
+        self.assertEqual(backup['refresh_hours'], 6)
+        self.store.restore(backup)
+        self.assertEqual(self.store.backup()['refresh_hours'], 6)
+        del backup['refresh_hours']
+        self.store.restore(backup)
+        self.assertEqual(self.store.backup()['refresh_hours'], 24)
 
     def test_cancel_and_concurrent_edit(self):
         m=self.module('https://example.com/a.json',kind='asset',filename='a.json',content=b'old')

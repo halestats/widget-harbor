@@ -113,6 +113,7 @@ function render() {
   $('.content').dataset.currentPage=page;
   $('#collection-sections').hidden=!section;
   $('#home-upload').hidden=page!=='homes';
+  $('#rex-home-code').hidden=page!=='homes';
   document.querySelectorAll('[data-section]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.section===page)));
   document.querySelectorAll('[data-page]').forEach(b=>{
     const active=b.dataset.page===(section?'collections':page);
@@ -216,7 +217,7 @@ function listControls(items, view) {
       $('#move-files').onclick=()=>moveFiles();
       $('#clear-file-selection').onclick=()=>{selectedFiles.clear();render();};
     }
-  }else if(items.length)$('#list-controls').insertAdjacentHTML('beforeend','<small class="marquee-hint">拖动框选 · Shift 追加 · ⌘ / Ctrl 切换</small>');
+  }
   $('#select-visible').onclick=()=>{items.forEach(m=>all?selectedFiles.delete(m.id):selectedFiles.add(m.id));render();};
   const batch=action=>{
     const ids=[...selectedFiles].filter(id=>state.modules.some(m=>m.id===id));
@@ -299,7 +300,9 @@ async function monitorImport(){
 }
 
 function renderSettings() {
-  $('#settings').innerHTML=organizerMenu()+`<div class="settings-card"><h2>密码管理</h2><p>修改管理员登录密码。修改成功后所有设备退出登录，请使用新密码重新登录。</p><button class="secondary" data-action="change-password">修改管理员密码</button></div><div class="settings-card"><h2>站点地址</h2><p>所有订阅和文件链接使用以下地址。修改地址请在部署配置中更新 SITE_URL 并重建本服务容器。</p><code>${esc(state.site_url)}</code><p>管理界面需要登录；模块文件、资源文件及合集订阅链接公开可读。</p><button class="secondary" data-action="logout">退出当前登录</button></div><div class="settings-card"><h2>数据备份与恢复</h2><p>导出包含全部文件和合集的 JSON 备份。恢复将完整覆盖当前内容，请先保存现有备份。密码凭据独立保存，不包含在此 JSON 备份中。</p><a class="secondary" href="/api/backup" download>↓ 导出完整备份</a> <button class="secondary" data-action="restore">↑ 恢复备份</button></div><div class="settings-card"><h2>客户端兼容说明</h2><p>Forward 使用 .fwd 订阅，Rex 使用 .rex 订阅。同一合集会按模块的平台标记筛选输出。标记“双平台”表示你确认该脚本适用于两个客户端，平台不会转换脚本 API。</p><p>加密文件保持原始字节，可替换上传；普通模块可在线编辑。远程来源可在模块卡片上手动刷新，失败时保留原文件。</p></div>`;
+  $('#settings').innerHTML=organizerMenu()+`<div class="settings-card"><h2>自动刷新</h2>
+    <p>已启用定时刷新的合集、链接模块和资源文件，每 ${state.refresh_hours} 小时检查一次。</p>
+    <button class="secondary" data-action="refresh-interval">调整刷新间隔</button></div><div class="settings-card"><h2>密码管理</h2><p>修改管理员登录密码。修改成功后所有设备退出登录，请使用新密码重新登录。</p><button class="secondary" data-action="change-password">修改管理员密码</button></div><div class="settings-card"><h2>站点地址</h2><p>所有订阅和文件链接使用以下地址。修改地址请在部署配置中更新 SITE_URL 并重建本服务容器。</p><code>${esc(state.site_url)}</code><p>管理界面需要登录；模块文件、资源文件及合集订阅链接公开可读。</p><button class="secondary" data-action="logout">退出当前登录</button></div><div class="settings-card"><h2>数据备份与恢复</h2><p>导出包含全部文件和合集的 JSON 备份。恢复将完整覆盖当前内容，请先保存现有备份。密码凭据独立保存，不包含在此 JSON 备份中。</p><a class="secondary" href="/api/backup" download>↓ 导出完整备份</a> <button class="secondary" data-action="restore">↑ 恢复备份</button></div><div class="settings-card"><h2>Rex 快捷入口</h2><button class="secondary" data-action="rex-launch">打开播放器工具</button></div><div class="settings-card"><h2>客户端兼容说明</h2><p>Forward 使用 .fwd 订阅，Rex 使用 .rex 订阅。同一合集会按模块的平台标记筛选输出。标记“双平台”表示你确认该脚本适用于两个客户端，平台不会转换脚本 API。</p><p>加密文件保持原始字节，可替换上传；普通模块可在线编辑。远程来源可在模块卡片上手动刷新，失败时保留原文件。</p></div>`;
 }
 function changePassword() {
   modal('修改管理员密码', `<label>当前密码<input name="current_password" type="password" autocomplete="current-password" required maxlength="1024"></label><label>新密码<input name="new_password" type="password" autocomplete="new-password" required minlength="12" maxlength="1024"></label><label>确认新密码<input name="confirm_password" type="password" autocomplete="new-password" required minlength="12" maxlength="1024"></label><p class="hint">至少 12 个字符。修改成功后请重新登录。</p>`, async form=>{
@@ -351,7 +354,7 @@ function importLink() {
 function editCollection(c) {
   let refreshAfterSave=false;
   const modules=state.modules.filter(m=>m.kind==='module');
-  modal(c?'编辑订阅合集':'创建订阅合集', `<div class="form-row"><label>合集名称<input name="title" value="${esc(c?.title||'')}" required maxlength="200"></label><label>链接标识<input name="slug" pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}" value="${esc(c?.slug||'')}" placeholder="my-widgets" ${c?'readonly':''} required></label></div><label>远程订阅来源（自建合集可留空）<input name="source_url" type="url" value="${esc(c?.source_url||'')}"></label><label><input name="auto_refresh" type="checkbox" ${c?.auto_refresh?'checked':''}> 每天自动刷新一次</label><p class="hint">填写远程来源后，同步上游名称、描述、图标及成员，本地修改会被上游覆盖；自建合集刷新其中有远程来源的模块，本地文件保留。${c?.error?'上次刷新：'+esc(c.error):c?.last_success?'上次成功：'+new Date(c.last_success*1000).toLocaleString():''}</p>${c?'<button type="button" id="save-and-refresh" class="secondary">保存并刷新</button>':''}<label>描述<textarea name="description" maxlength="2000">${esc(c?.description||'')}</textarea></label><label>图标 URL（可选）<input name="icon" placeholder="https://… 或已上传图片路径" value="${esc(c?.icon||'')}"></label><label>或上传本地图标<input name="local_icon" type="file" accept="image/png,image/jpeg,image/webp"></label>${collectionPicker(modules,c?.module_ids||[])}<p class="hint">保存后获得 .fwd 与 .rex 两条订阅链接。每条链接仅包含对应平台的模块。</p>`, async form=>{
+  modal(c?'编辑订阅合集':'创建订阅合集', `<div class="form-row"><label>合集名称<input name="title" value="${esc(c?.title||'')}" required maxlength="200"></label><label>链接标识<input name="slug" pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}" value="${esc(c?.slug||'')}" placeholder="my-widgets" ${c?'readonly':''} required></label></div><label>远程订阅来源（自建合集可留空）<input name="source_url" type="url" value="${esc(c?.source_url||'')}"></label><label><input name="auto_refresh" type="checkbox" ${c?.auto_refresh?'checked':''}> 按站点间隔自动刷新</label><p class="hint">填写远程来源后，同步上游名称、描述、图标及成员，本地修改会被上游覆盖；自建合集刷新其中有远程来源的模块，本地文件保留。${c?.error?'上次刷新：'+esc(c.error):c?.last_success?'上次成功：'+new Date(c.last_success*1000).toLocaleString():''}</p>${c?'<button type="button" id="save-and-refresh" class="secondary">保存并刷新</button>':''}<label>描述<textarea name="description" maxlength="2000">${esc(c?.description||'')}</textarea></label><label>图标 URL（可选）<input name="icon" placeholder="https://… 或已上传图片路径" value="${esc(c?.icon||'')}"></label><label>或上传本地图标<input name="local_icon" type="file" accept="image/png,image/jpeg,image/webp"></label>${collectionPicker(modules,c?.module_ids||[])}<p class="hint">保存后获得 .fwd 与 .rex 两条订阅链接。每条链接仅包含对应平台的模块。</p>`, async form=>{
     const data=Object.fromEntries(new FormData(form));
     const selected=new FormData(form).getAll('module_ids');
     if(selected.length>100) throw new Error('每个合集最多选择 100 个模块');
@@ -443,7 +446,7 @@ function viewCollections(selected) {
 }
 
 function editModule(m) {
-  modal('编辑文件信息', `<div class="form-row"><label>显示名称<input name="title" value="${esc(m.title)}" required></label><label>版本<input name="version" value="${esc(m.version)}"></label></div><label>作者<input name="author" value="${esc(m.author)}"></label><label>描述<textarea name="description">${esc(m.description)}</textarea></label>${m.kind==='module'?platformField(m.platform)+`<label>模块 ID（须与脚本内部一致）<input name="widget_id" value="${esc(m.widget_id||'')}" maxlength="2000" required></label><p class="hint">用于播放器关联模块，不是文件名或合集名称。仅在确认真实 ID 后修改；旧首页引用可能仍需在播放器中重新选择模块。</p>`:''}<label>远程来源（可选，用于刷新）<input name="source_url" type="url" value="${esc(m.source_url)}"></label><label><input type="checkbox" name="auto_refresh" ${m.refresh?.auto_refresh?'checked':''}> 每天自动刷新一次（需远程来源）</label><p class="hint">${esc(m.refresh?.error||'刷新失败保留原文件，文件夹和直链保持不变。')}</p><label>替换文件（可选，最大 5 MiB）<input name="replacement" type="file" ${m.kind==='module'?'accept=".js"':''}></label>${m.kind==='module'&&!m.encrypted?`<button type="button" class="secondary" data-action="source" data-id="${m.id}">在线编辑源码</button>`:''}<p class="hint">${m.encrypted?'加密内容无法读取内部 ID。可填写已确认的模块 ID、名称与版本；这些信息不会改写加密文件。':'信息修改不会改写源码中的 WidgetMetadata。'}</p>`, async form=>{
+  modal('编辑文件信息', `<div class="form-row"><label>显示名称<input name="title" value="${esc(m.title)}" required></label><label>版本<input name="version" value="${esc(m.version)}"></label></div><label>作者<input name="author" value="${esc(m.author)}"></label><label>描述<textarea name="description">${esc(m.description)}</textarea></label>${m.kind==='module'?platformField(m.platform)+`<label>模块 ID（须与脚本内部一致）<input name="widget_id" value="${esc(m.widget_id||'')}" maxlength="2000" required></label><p class="hint">用于播放器关联模块，不是文件名或合集名称。仅在确认真实 ID 后修改；旧首页引用可能仍需在播放器中重新选择模块。</p>`:''}<label>远程来源（可选，用于刷新）<input name="source_url" type="url" value="${esc(m.source_url)}"></label><label><input type="checkbox" name="auto_refresh" ${m.refresh?.auto_refresh?'checked':''}> 按站点间隔自动刷新（需远程来源）</label><p class="hint">${esc(m.refresh?.error||'刷新失败保留原文件，文件夹和直链保持不变。')}</p><label>替换文件（可选，最大 5 MiB）<input name="replacement" type="file" ${m.kind==='module'?'accept=".js"':''}></label>${m.kind==='module'&&!m.encrypted?`<button type="button" class="secondary" data-action="source" data-id="${m.id}">在线编辑源码</button>`:''}<p class="hint">${m.encrypted?'加密内容无法读取内部 ID。可填写已确认的模块 ID、名称与版本；这些信息不会改写加密文件。':'信息修改不会改写源码中的 WidgetMetadata。'}</p>`, async form=>{
     const data=Object.fromEntries(new FormData(form));delete data.replacement;data.auto_refresh=form.elements.auto_refresh.checked;
     const replacement=form.elements.replacement.files[0];if(replacement){data.data=await fileData(replacement);data.filename=replacement.name;data.replace=true;}
     await api(`/api/modules/${m.id}`,'PUT',data);await reload();toast('文件已更新');
@@ -517,6 +520,15 @@ document.addEventListener('click',async e=>{
     if(action==='delete-module')confirmDelete('module',id);
     if(action==='delete-collection')confirmDelete('collection',id);
     if(action==='restore')restore();
+    if(action==='refresh-interval'){
+      const options=[6,12,18,24].map(h=>`<option value="${h}" ${state.refresh_hours===h?'selected':''}>${h} 小时</option>`).join('');
+      modal('自动刷新',`<label>刷新间隔<select name="hours">${options}</select></label>`,async form=>{
+        await api('/api/settings/refresh','PUT',{hours:Number(form.elements.hours.value)});
+        await reload();toast('刷新间隔已保存');
+      });
+    }
+    if(action==='rex-launch')rexLaunchDialog();
+    if(action==='rex-home-code')rexLaunchDialog('home');
     if(action==='change-password')changePassword();
   }catch(err){toast(err.message);}finally{b.disabled=false;}
 });
@@ -658,7 +670,7 @@ function refreshFiles(schedule){
  const ids=[...selectedFiles].filter(id=>state.modules.some(m=>m.id===id));
  if(!ids.length){toast('请先选择文件');return;}
  const remote=state.modules.filter(m=>ids.includes(m.id)&&m.source_url).length;
- modal(schedule?'批量定时刷新':'刷新所选文件',`<p>已选 ${ids.length} 个文件，其中 ${remote} 个有远程来源。本地上传文件自动跳过。</p>${schedule?'<label>定时刷新<select name="enabled"><option value="true">每天自动刷新一次</option><option value="false">关闭自动刷新</option></select></label>':'<p>逐个更新，失败保留旧文件。可查看进度或取消；已完成的更新保留。</p>'}`,async form=>{
+ modal(schedule?'批量定时刷新':'刷新所选文件',`<p>已选 ${ids.length} 个文件，其中 ${remote} 个有远程来源。本地上传文件自动跳过。</p>${schedule?'<label>定时刷新<select name="enabled"><option value="true">按站点间隔自动刷新</option><option value="false">关闭自动刷新</option></select></label>':'<p>逐个更新，失败保留旧文件。可查看进度或取消；已完成的更新保留。</p>'}`,async form=>{
   await api('/api/modules/batch','POST',schedule?{ids,action:'auto_refresh',enabled:form.elements.enabled.value==='true'}:{ids,action:'refresh'});
   if(schedule){await reload();toast('定时刷新设置已保存');}else{clearTimeout(importTimer);monitorImport();}
  },schedule?'保存':'开始刷新');

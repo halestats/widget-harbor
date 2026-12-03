@@ -6,6 +6,8 @@ import logging
 import mimetypes
 import os
 import secrets
+import sqlite3
+from collections import OrderedDict
 import tempfile
 import threading
 import time
@@ -14,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, unquote, quote, urljoin
 from . import home_tools, library, organizer
-from .core import Store, Problem, prepare_module, text, MAX_FILE
+from .core import Store, refresh_hours, set_refresh_hours, Problem, prepare_module, text, MAX_FILE
 from .network import fetch
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -22,6 +24,72 @@ MAX_BODY = 64 * 1024 * 1024
 LOG = logging.getLogger('widget-harbor')
 STATE_ALERT_WINDOW = 300
 STATE_ALERT_THRESHOLD = 3
+
+
+class SubscriptionCache:
+    """Keep rendered public feeds until SQLite reports another committed write."""
+    def __init__(self, store, site_url):
+        self.catalog = store.catalog
+        self.site_url = site_url
+        self.lock = threading.Lock()
+        self.db = sqlite3.connect(store.path, check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.version = None
+        self.entries = OrderedDict()
+        self.size = 0
+
+    def close(self):
+        with self.lock:
+            self.db.close()
+
+    def get(self, slug, platform):
+        key = (slug, platform)
+        with self.lock:
+            # data_version is comparable only on the same connection.
+            version = self.db.execute('PRAGMA data_version').fetchone()[0]
+            if version != self.version:
+                self.entries.clear()
+                self.size = 0
+                self.version = version
+            if key in self.entries:
+                self.entries.move_to_end(key)
+                return self.entries[key]
+            with self.db:
+                self.db.execute('BEGIN')
+                data = self.render(self.db, slug, platform)
+            limit = 8 * 1024 * 1024
+            if len(data) <= limit:
+                while self.entries and (len(self.entries) >= 64 or self.size + len(data) > limit):
+                    self.size -= len(self.entries.popitem(last=False)[1])
+                self.entries[key] = data
+                self.size += len(data)
+            return data
+
+    def render(self, db, slug, platform):
+        row = db.execute('SELECT * FROM collections WHERE slug=?', (slug,)).fetchone()
+        if not row:
+            raise Problem('合集不存在', 404)
+        result = {k:row[k] for k in ('title','description','icon')}
+        rows = db.execute('''SELECT m.id, m.widget_id, m.title, m.description, m.requiredVersion,
+                                    m.version, m.author, m.icon, m.site, m.sha256
+                             FROM members x JOIN modules m ON m.id=x.module_id
+                             WHERE x.slug=? AND m.platform IN (?, 'both') ORDER BY x.position''',
+                          (slug, platform))
+        result['icon']=self.catalog.display(db,result['icon'])
+        if result['icon'].startswith('/images/'):result['icon']=self.site_url+result['icon']
+        result['widgets'] = []
+        for m in rows:
+            widget = {k:m[k] for k in ('title','description','requiredVersion','version','author','icon','site')}
+            widget.update(id=m['widget_id'], url=f'{self.site_url}/api/modules/{m["id"]}/raw?v={m["sha256"][:12]}')
+            if platform == 'rex':
+                # Swift's URL? decoder rejects an empty string, even though
+                # omitting an optional URL is valid. Required text fields such as
+                # description must remain present even when empty (Rex decoder).
+                widget = {key:value for key,value in widget.items() if key not in ('icon', 'site') or value != ''}
+            result['widgets'].append(widget)
+        if platform == 'rex':
+            result = {key:value for key,value in result.items() if key != 'icon' or value != ''}
+        return json.dumps(result, ensure_ascii=False).encode()
 
 
 class HubServer(ThreadingHTTPServer):
@@ -63,12 +131,15 @@ class HubServer(ThreadingHTTPServer):
         self.slots = threading.BoundedSemaphore(24)
         super().__init__(address, Handler)
         from .sync import Scheduler
+        self.subscriptions = SubscriptionCache(self.store, site_url)
         self.scheduler = Scheduler(self)
         self.scheduler.start()
 
     def server_close(self):
         self.scheduler.stop.set()
         super().server_close()
+        if hasattr(self, "subscriptions"):
+            self.subscriptions.close()
 
     def record_state_result(self, error_type=None):
         with self.state_alert_lock:
@@ -249,31 +320,7 @@ class Handler(BaseHTTPRequestHandler):
     def subscription(self, slug, platform):
         if self.command == 'GET':
             self.server.scheduler.refresh_for_player(slug)
-        with self.server.store.connect() as db:
-            row = db.execute('SELECT * FROM collections WHERE slug=?', (slug,)).fetchone()
-            if not row:
-                raise Problem('合集不存在', 404)
-            result = {k:row[k] for k in ('title','description','icon')}
-            rows = db.execute('''SELECT m.id, m.widget_id, m.title, m.description, m.requiredVersion,
-                                        m.version, m.author, m.icon, m.site, m.sha256
-                                 FROM members x JOIN modules m ON m.id=x.module_id
-                                 WHERE x.slug=? AND m.platform IN (?, 'both') ORDER BY x.position''',
-                              (slug, platform))
-            result['icon']=self.server.store.catalog.display(db,result['icon'])
-            if result['icon'].startswith('/images/'):result['icon']=self.server.site_url+result['icon']
-            result['widgets'] = []
-            for m in rows:
-                widget = {k:m[k] for k in ('title','description','requiredVersion','version','author','icon','site')}
-                widget.update(id=m['widget_id'], url=f'{self.server.site_url}/api/modules/{m["id"]}/raw?v={m["sha256"][:12]}')
-                if platform == 'rex':
-                    # Swift's URL? decoder rejects an empty string, even though
-                    # omitting an optional URL is valid. Required text fields such as
-                    # description must remain present even when empty (Rex decoder).
-                    widget = {key:value for key,value in widget.items() if key not in ('icon', 'site') or value != ''}
-                result['widgets'].append(widget)
-            if platform == 'rex':
-                result = {key:value for key,value in result.items() if key != 'icon' or value != ''}
-        self.send(200, result)
+        self.send(200, self.server.subscriptions.get(slug, platform))
 
     def import_data(self, obj):
         url = text(obj.get('url', ''), 4000)
@@ -403,6 +450,11 @@ class Handler(BaseHTTPRequestHandler):
         store = self.server.store
         catalog=store.catalog
         import re
+        if path == '/api/settings/refresh' and method == 'PUT':
+            hours = self.body().get('hours')
+            with store.connect() as db:
+                set_refresh_hours(db, hours)
+            return self.send(200, {'hours': hours})
         if path == '/api/module-groups' and method == 'POST':
             with store.connect() as db:
                 organizer.change_group(db, self.body())
@@ -510,6 +562,8 @@ class Handler(BaseHTTPRequestHandler):
                     elif not home[2] and method=='PUT':
                         obj.setdefault('title', row['title'])
                         library.save_home(db,obj,ident)
+                    elif not home[2] and method=='PATCH' and 'rex_code' in obj:
+                        library.set_home_code(db, ident, obj['rex_code'])
                     elif not home[2] and method=='PATCH':
                         title=text(obj.get('title',''),200).strip()
                         if not title:raise Problem('请输入首页名称')
@@ -671,12 +725,14 @@ class Handler(BaseHTTPRequestHandler):
                 for m in modules:m['refresh']=schedules.get(m['id'],{})
                 collections = store.collections(db)
                 extra=catalog.state(db)
+                extra['refresh_hours'] = refresh_hours(db)
                 extra.update(organizer.state(db))
                 extra['homes']=[]
                 for r in db.execute("""SELECT h.id,h.title,h.sha,h.share,length(h.content) AS size,
                     json_remove(h.summary, '$.avatar') AS summary,
-                    json_type(h.summary, '$.avatar')='object' AS has_avatar, c.stats AS check_stats
+                    json_type(h.summary, '$.avatar')='object' AS has_avatar, c.stats AS check_stats, rc.code AS rex_code
                     FROM homes h LEFT JOIN home_checks c ON c.home_id=h.id AND c.sha=h.sha AND c.revision=?
+                    LEFT JOIN home_rex_codes rc ON rc.home_id=h.id
                     ORDER BY h.rowid DESC""", (library.HOME_CHECK_REVISION,)):
                     h=dict(r)
                     h['summary']=json.loads(h['summary'])

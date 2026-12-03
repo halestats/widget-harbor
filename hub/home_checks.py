@@ -1,5 +1,6 @@
 """Bounded static checks for Rex home packages."""
 
+from hashlib import sha256
 from html.parser import HTMLParser
 import re
 from urllib.parse import urlsplit
@@ -104,6 +105,14 @@ def check_item(archive, names, item, position, templates, url):
                     templates[name] = size, values, template_issues
             size, values, template_issues = templates[name]
             card = dict(position=position, source='包内文件', filename=template, size=size)
+        source = item.get('htmlTemplateSource')
+        if isinstance(source, dict):
+            for field in ('id', 'version'):
+                value = source.get(field)
+                if type(value) in (str, int, float):
+                    card['template_' + field] = str(value)[:200]
+        card['reuse_key'] = (('id', card['template_id']) if card.get('template_id') else
+                             ('file', template) if card.get('filename') else ('inline', sha256(raw).hexdigest()))
         issues.extend(template_issues)
         shape = values.get('type')
         if shape in ('card', 'full-width', 'rail') and ('style' in item or 'gridSize' in item):

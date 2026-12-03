@@ -107,7 +107,7 @@ function managedSources(){
   const sourceCard=(title, url, settings, id, collection)=>{
     const error=settings.error;
     const status=error?'<span class="badge source-failed">刷新失败</span>'
-      :`<span class="badge neutral">${settings.auto_refresh?'每天刷新':'手动刷新'}</span>`;
+      :`<span class="badge neutral">${settings.auto_refresh?`每 ${state.refresh_hours} 小时刷新`:'手动刷新'}</span>`;
     const retry=error?actionButton(collection?'retry-source-collection':'retry-source-file',id,'重试','link')
       :actionButton(collection?'refresh-collection':'refresh',id,'刷新','link');
     return `<article class="card source-card">
@@ -299,7 +299,7 @@ function showLinkDialog(heading, title, links) {
     `<div class="client-links">
       <label for="client-url-${i}">${esc(name)}${scheme?' ':''}直链</label>
       <div class="client-link-controls">
-        ${scheme?`<a class="secondary" href="${scheme}://widget?url=${encodeURIComponent(url)}">打开 ${esc(name)} ↗</a>`:''}
+        ${scheme?`<a class="secondary" href="${esc(scheme==='rex'?rexEntryUrl('widget',{url}):'forward://widget?url='+encodeURIComponent(url))}">打开 ${esc(name)} ↗</a>`:''}
         <input id="client-url-${i}" readonly value="${esc(url)}">
         <button type="button" class="secondary copy-client-link" aria-live="polite">复制链接</button>
       </div>

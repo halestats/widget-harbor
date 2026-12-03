@@ -121,8 +121,8 @@ class MaintenanceTests(unittest.TestCase):
         self.login()
         card = '<meta name="rex-widget" content="type=card; width=x2; height=x2">'
         layout = [{'items': [
-            home_item(widgetId='file-card', htmlTemplate='cover.html', widgetURL='file:///m.js'),
-            home_item(widgetId='local-card', htmlTemplate=card, widgetURL='file://ABCD.js'),
+            home_item(widgetId='file-card', htmlTemplateSource={'id':'shared','version':'1.2'}, htmlTemplate='cover.html', widgetURL='file:///m.js'),
+            home_item(widgetId='local-card', htmlTemplateSource={'id':'shared'}, htmlTemplate=card, widgetURL='file://ABCD.js'),
             home_item(widgetId='remote', widgetURL='https://example.org/m.js?key=private'),
         ]}]
         raw = pack(version=2, layout=layout, files=[('rex-html/cover.html', card), ('rex-scripts/m.js', b'REXENC\n')])
@@ -132,6 +132,9 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual((home['summary']['version'], home['summary']['html_cards'], home['summary']['warnings']), (2, 2, 1))
         result = self.call(url + '/check', method='GET')
         self.assertEqual([c['source'] for c in result['cards']], ['包内文件', '内联'])
+        self.assertEqual([card['uses'] for card in result['cards']], [2, 2])
+        self.assertEqual(result['cards'][0]['template_version'], '1.2')
+        self.assertEqual(result['cards'][1]['template_id'], 'shared')
         self.assertTrue(result['scripts'][0]['encrypted'])
         self.assertEqual(result['references'][-1]['source'], 'example.org')
         self.assertEqual(self.request(url + '/check', auth=False)[0], 401)
@@ -147,6 +150,25 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(self.request(f'/homes/{old}.rex', auth=False)[0], 404)
         self.assertEqual(self.request(f"/homes/{updated['share']}.rex", auth=False)[2], raw)
         self.assertEqual(self.request(url + '/file')[2], raw)
+
+    def test_home_import_code_survives_restore_and_expires_on_replacement(self):
+        self.login()
+        package = base64.b64encode(pack()).decode()
+        ident = self.call('/api/homes', {'data': package})['id']
+        path = '/api/homes/' + ident
+        def home():
+            return self.call('/api/state', method='GET')['homes'][0]
+        digest = home()['sha']
+        self.call(path, {'expected': digest, 'rex_code': '测试-abc'}, 'PATCH')
+        backup = self.server.store.backup()
+        self.server.store.restore(backup)
+        self.assertEqual(home()['rex_code'], '测试-abc')
+        self.assertIsNone(home()['share'])
+        self.assertEqual(self.request(path, 'PATCH', {'expected': digest, 'rex_code': 'https://other/'})[0], 400)
+        self.call(path, {'expected': digest, 'title': '新名称'}, 'PATCH')
+        self.assertEqual(home()['rex_code'], '测试-abc')
+        self.call(path, {'expected': digest, 'data': base64.b64encode(pack({'title':'新版'})).decode()}, 'PUT')
+        self.assertIsNone(home()['rex_code'])
 
     def test_home_reports_missing_or_unsafe_templates_before_save(self):
         self.login()

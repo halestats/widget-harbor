@@ -111,6 +111,17 @@ def prepare_module(payload, old=None):
     return result
 
 
+def refresh_hours(db):
+    row = db.execute('SELECT hours FROM refresh_settings WHERE id=1').fetchone()
+    return row[0] if row else 24
+
+
+def set_refresh_hours(db, hours):
+    if type(hours) is not int or hours not in (6, 12, 18, 24):
+        raise Problem('刷新间隔须为 6、12、18 或 24 小时')
+    db.execute('INSERT OR REPLACE INTO refresh_settings(id,hours) VALUES (1,?)', (hours,))
+
+
 class Store:
     def __init__(self, directory):
         Path(directory).mkdir(parents=True, exist_ok=True)
@@ -150,6 +161,10 @@ class Store:
               slug TEXT NOT NULL REFERENCES collection_retries(slug) ON DELETE CASCADE,
               key TEXT NOT NULL, content BLOB NOT NULL, final_url TEXT NOT NULL,
               etag TEXT NOT NULL, modified TEXT NOT NULL, PRIMARY KEY(slug,key));
+            CREATE TABLE IF NOT EXISTS refresh_settings (id INTEGER PRIMARY KEY CHECK(id=1),
+                hours INTEGER NOT NULL CHECK(hours IN (6,12,18,24)));
+            CREATE INDEX IF NOT EXISTS due_collections ON collection_sync(last_attempt,slug) WHERE auto_refresh=1;
+            CREATE INDEX IF NOT EXISTS due_files ON file_sync(last_attempt,module_id) WHERE auto_refresh=1;
             CREATE TABLE IF NOT EXISTS app_migrations (name TEXT PRIMARY KEY);
             PRAGMA user_version=1;
             ''')
@@ -272,7 +287,7 @@ class Store:
                 item['data'] = base64.b64encode(item.pop('content')).decode()
                 modules.append(item)
             from . import library
-            return dict(maintenance=library.export(db), format='widget-harbor', schema=2, modules=modules, collections=self.collections(db),catalog=self.catalog.export(db),file_sync=[dict(r) for r in db.execute('SELECT * FROM file_sync')])
+            return dict(refresh_hours=refresh_hours(db), maintenance=library.export(db), format='widget-harbor', schema=2, modules=modules, collections=self.collections(db),catalog=self.catalog.export(db),file_sync=[dict(r) for r in db.execute('SELECT * FROM file_sync')])
 
     def restore(self, obj):
         if not isinstance(obj, dict) or obj.get('format') != 'widget-harbor' or obj.get('schema') not in (1,2):
@@ -282,6 +297,7 @@ class Store:
         if len(obj['modules']) > 10000 or len(obj['collections']) > 10000:
             raise Problem('备份记录过多')
         with self.connect() as db:
+            set_refresh_hours(db, obj.get('refresh_hours', 24))
             db.execute('DELETE FROM collections')
             db.execute('DELETE FROM modules')
             seen = set()
