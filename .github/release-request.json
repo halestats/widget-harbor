@@ -1,5 +1,5 @@
 {
-  "tag": "v1.7.0",
-  "commit": "14d1e720286dfd399f36e4f1e2450a8fff3c9431",
-  "notes": "## 更新内容\n\n- 自动刷新支持 6、12、18、24 小时，默认 24 小时，设置随备份保存和恢复。\n- 后台按到期时间查询并减少重复维护，缓存公开合集，播放器刷新继续检查上游内容。\n- 首页检查显示 HTML 模板 ID、版本和复用次数。首页卡片支持关联 Rex 官方口令，通过系统分享或下载首页文件。\n- 模块和合集使用 Rex 官方导入入口，设置增加 Emby、首页口令、视频直链、TMDB、IMDb 和搜索快捷入口。\n- 桌面排序及批量操作靠右对齐，移除框选提示文字，修复首页下载弹窗间距。\n\n## 验证与升级\n\n90 项后端测试、前端回归及容器登录检查已通过。首页文件分享和口令跳转已完成浏览器验证，Rex 手机端最终导入尚未实测。\n\n升级步骤见[升级指南](https://github.com/halestats/widget-harbor/blob/v1.7.0/docs/UPGRADE-1.4.md)。发行包提供 ZIP、tar.gz 和 SHA-256 校验文件，Docker 镜像支持 amd64 和 arm64。"
+  "tag": "v1.7.1",
+  "commit": "c6fb39f5b7e89d4640b4f730fc804a365af103e8",
+  "notes": "- 模块横条卡片的操作菜单新增「移动到分组」。勾选多个模块后可一次移动到同一个分组，未勾选时移动当前模块。\n- 修复 Fake-IP 环境中的链接导入与刷新。Cloudflare 主 HTTPS DNS 地址不可达时会尝试备用地址，继续校验公网 IP 和 TLS 证书。\n\n提供 ZIP、tar.gz 和 SHA-256 校验文件。Docker 镜像支持 Linux amd64 和 arm64。已有部署可参照[升级指南](https://github.com/halestats/widget-harbor/blob/v1.7.1/docs/UPGRADE-1.4.md)。"
 }
