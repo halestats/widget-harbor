@@ -18,7 +18,7 @@
 
 ## 快速开始
 
-当前稳定版 **v1.7.0**：[下载发行包](https://github.com/halestats/widget-harbor/releases/latest) · [Linux 安装](docs/INSTALL.md) · [升级已有部署](docs/UPGRADE-1.4.md)。
+当前稳定版 **v1.7.1**：[下载发行包](https://github.com/halestats/widget-harbor/releases/latest) · [Linux 安装](docs/INSTALL.md) · [升级已有部署](docs/UPGRADE-1.4.md)。
 
 需要 Docker Engine 和 Docker Compose v2 或更新版本。下载本仓库后，在项目根目录执行：
 
@@ -136,4 +136,4 @@ node tests/test_ui.cjs       # 前端逻辑回归，需要 Node.js
 
 ### OpenClash / Fake-IP 环境
 
-从 v1.4.6 起，域名解析结果含 `198.18.0.0/15` 时，下载器自动向 `https://1.1.1.1/dns-query` 查询真实公网 IPv4，再连接该 IP，保留原域名的 TLS 验证。普通公网解析不受影响。此回退会把待下载域名发送给 Cloudflare；需要容器可访问该 HTTPS 服务。真实内网地址、直接填写的 Fake-IP 地址和不安全的重定向仍会拒绝。解析成功不代表上游文件一定可达，实际连接失败仍会显示下载错误。
+域名解析结果含 `198.18.0.0/15` 时，下载器通过 Cloudflare 的 HTTPS DNS 查询公网 IPv4。主地址 `1.1.1.1` 无法查询时会尝试备用地址 `1.0.0.1`。容器至少需要能访问其中一个地址，待下载域名会发送给 Cloudflare。下载器直接连接校验过的公网 IP，并验证原域名的 TLS 证书。真实内网地址、直接填写的 Fake-IP 地址和不安全的重定向会被拒绝。

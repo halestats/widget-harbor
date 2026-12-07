@@ -40,10 +40,10 @@ async function reload() { state=await api('/api/state'); const profile=await api
 function actionButton(action, id, title, css='') {
   return `<button class="${css}" data-action="${action}" data-id="${esc(id)}">${title}</button>`;
 }
-function fileActions(m) {
+function fileActions(m, rows=false) {
   const button=(action,title,css)=>actionButton(action,m.id,title,css);
   return `${m.kind==='asset'?button('asset-link','链接')+button('move-asset','移动到文件夹')+button('rename-asset','重命名'):''}<a href="${esc(fileUrl(m,true))}">下载</a>
-    ${button('edit-module','编辑')}${m.source_url?button('refresh','刷新'):''}
+    ${button('edit-module','编辑')}${m.kind==='module'&&rows?button('move-module-group','移动到分组'):''}${m.source_url?button('refresh','刷新'):''}
     ${state.previous?.[m.id]?button('rollback','恢复上一版'):''}${button('delete-module','删除','end danger')}`;
 }
 function moduleTags(m, collections) {
@@ -66,7 +66,7 @@ function fileCard(m, collections=[], rows=false) {
     const details=`<div class="row-file">${m.encrypted?'<span class="encrypted-label">加密</span>':''}<span title="${esc(m.filename)}">${esc(m.filename)}</span>
       <span class="row-file-size">· ${sizes(m.size)}</span>${inlineVersion?`<span class="row-version" title="${version}">· ${version}</span>`:''}</div>
       ${asset||inlineVersion?'':`<div class="row-file row-metadata"><span title="${author}">${author}</span><span aria-hidden="true">·</span><span>${version}</span></div>`}${tags}`;
-    return horizontalCard(m.id,m.title,mark,details,tools,fileActions(m),asset?'':badges(m),title);
+    return horizontalCard(m.id,m.title,mark,details,tools,fileActions(m,true),asset?'':badges(m),title);
   }
   return `<article class="card${asset?'':' module-card'}" data-order-id="${m.id}" data-title="${esc(m.title)}">
     <div class="card-top"><div class="module-icon">${mark}</div>${asset?'<span class="badge neutral">资源文件</span>':badges(m)}</div>
@@ -479,7 +479,7 @@ document.addEventListener('click',async e=>{
   if(!action)return;
   b.disabled=true;
   try {
-    if(['filter-group','new-group','manage-group','delete-group','assign-group','client-import','add-collection-member'].includes(action))
+    if(['filter-group','new-group','manage-group','delete-group','assign-group','move-module-group','client-import','add-collection-member'].includes(action))
       await moduleGroupAction(action,b,m);
     if(action.startsWith('tool-'))await openOrganizer(action.slice(5));
     if(action.startsWith('home-'))await homeAction(action,id);

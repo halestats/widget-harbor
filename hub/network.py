@@ -10,12 +10,11 @@ from .core import Problem, MAX_FILE
 
 
 FAKE_IP_RANGE = ipaddress.ip_network('198.18.0.0/15')
+FAKE_IP_RESOLVERS = ('1.1.1.1', '1.0.0.1')
 
 
-def resolve_fake_ip(host, port):
-    """Resolve proxy Fake-IP via verified HTTPS; never connect to the fake address."""
-    conn = http.client.HTTPSConnection('1.1.1.1', timeout=8,
-                                      context=ssl.create_default_context())
+def query_public_ipv4(resolver, host, context):
+    conn = http.client.HTTPSConnection(resolver, timeout=4, context=context)
     try:
         conn.request('GET', '/dns-query?name=' + quote(host, safe='') + '&type=A',
                      headers={'Accept': 'application/dns-json'})
@@ -28,16 +27,26 @@ def resolve_fake_ip(host, port):
         data = json.loads(body)
         if not isinstance(data, dict) or data.get('Status') != 0:
             raise ValueError('DNS status')
-        ips = [ipaddress.IPv4Address(item['data']) for item in data.get('Answer', [])
-               if item.get('type') == 1]
-        if not ips or any(not ip.is_global for ip in ips):
-            raise ValueError('non-public DNS answer')
-        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, '',
-                 (str(ip), port)) for ip in ips]
-    except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError, AttributeError):
-        raise Problem('检测到代理 Fake-IP，但 HTTPS DNS 解析失败或未返回公网地址', 502) from None
+        return [ipaddress.IPv4Address(item['data']) for item in data.get('Answer', [])
+                if item.get('type') == 1]
     finally:
         conn.close()
+
+
+def resolve_fake_ip(host, port):
+    """Resolve proxy Fake-IP via verified HTTPS; never connect to the fake address."""
+    context = ssl.create_default_context()
+    for resolver in FAKE_IP_RESOLVERS:
+        try:
+            ips = query_public_ipv4(resolver, host, context)
+        except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError, AttributeError):
+            continue
+        if any(not ip.is_global for ip in ips):
+            break
+        if ips:
+            return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, '',
+                     (str(ip), port)) for ip in ips]
+    raise Problem('检测到代理 Fake-IP，但 HTTPS DNS 解析失败或未返回公网地址', 502)
 
 
 def destination(url):

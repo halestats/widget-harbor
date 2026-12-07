@@ -1,5 +1,6 @@
 import json
 import socket
+import ssl
 import unittest
 from unittest.mock import Mock, patch
 from hub.core import Problem
@@ -40,7 +41,19 @@ class FakeIPTests(unittest.TestCase):
                 else:
                     with self.assertRaises(Problem):
                         resolve_fake_ip('example.com', 5090)
-                connection.return_value.close.assert_called_once()
+                self.assertEqual(connection.return_value.close.call_count, 1 if ips else 2)
+
+    def test_doh_uses_secondary_cloudflare_address_when_primary_tls_fails(self):
+        primary, secondary = Mock(), Mock()
+        primary.request.side_effect = ssl.SSLEOFError('TLS disconnected')
+        response = secondary.getresponse.return_value
+        response.status = 200
+        response.read.return_value = b'{"Status":0,"Answer":[{"type":1,"data":"8.8.8.8"}]}'
+        with patch('hub.network.http.client.HTTPSConnection', side_effect=[primary, secondary]) as connection:
+            self.assertEqual(resolve_fake_ip('example.com', 5090)[0][4], ('8.8.8.8', 5090))
+        self.assertEqual([call.args[0] for call in connection.call_args_list], ['1.1.1.1', '1.0.0.1'])
+        primary.close.assert_called_once()
+        secondary.close.assert_called_once()
 
     def test_doh_failure_closed(self):
         for status, body in [(302, b'{}'), (200, b'x'*65537), (200, b'not json'), (200, b'{"Status":3}'), (200, b'[]')]:

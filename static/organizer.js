@@ -243,7 +243,7 @@ function assignGroup(ids) {
   if (!ids.length) { toast('请先选择模块'); return; }
   const current = state.labels[ids[0]] || '';
   const same = ids.every(id => (state.labels[id] || '') === current);
-  modal(ids.length === 1 ? '添加到分组' : `移动 ${ids.length} 个模块到分组`,
+  modal(ids.length === 1 ? '移动到分组' : `移动 ${ids.length} 个模块到分组`,
     `<label>目标分组<select name="group_name">${same ? '' : '<option selected disabled value="">选择分组</option>'}
     <option value="">未分类</option>${state.module_groups.map(name =>
       `<option value="${esc(name)}" ${same && current === name ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></label>`,
@@ -274,6 +274,8 @@ async function moduleGroupAction(action, b, m) {
     }, '删除分组');
   } else if (action === 'assign-group') {
     assignGroup(m ? [m.id] : [...selectedFiles]);
+  } else if (action === 'move-module-group') {
+    assignGroup(selectedFiles.size ? [...selectedFiles] : [m.id]);
   } else if (action === 'client-import') {
     const url=fileUrl(m);
     const clients=[['forward','Forward',url],['rex','Rex',url]]
